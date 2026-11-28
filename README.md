@@ -1,0 +1,65 @@
+# Laminator controller
+
+ESPHome firmware that runs the vacuum lamination cycle on a solar module
+laminator, replacing the failed Siemens S7-200 PLC and Pro-face HMI.
+
+- **Board:** Waveshare ESP32-S3-ETH-8DI-8RO (or the -POE- version)
+- **Drives:** the existing J1–J4 and ZJ2 relay coils (valves) and a buzzer
+- **Does not touch heating.** Heating and over-temperature are on two Selec TC513 controllers.
+
+## The cycle
+
+| Step | Default time | Valves on |
+| --- | --- | --- |
+| 1. Vacuumize | 6 min | J1 upper vacuum, J3 lower vacuum, ZJ2 |
+| 2. Puff | 40 s | J2 upper vent, J3, ZJ2 |
+| 3. Lamination | 10 min | J3, ZJ2 (upper chamber holds its pressure) |
+| 4. Lower vent | 20 s | J4 lower vent |
+| 5. End signal | 3 s | R6 buzzer, then idle |
+
+With the lower vaccometer wired, J3 stops pumping at its setpoint (about −90 kPa)
+and starts again if vacuum is lost, as the old PLC did. If the setpoint is never
+reached during step 1, the cycle stops instead of laminating with trapped air.
+
+All times are editable on the web page and remembered after power loss.
+
+## Web page
+
+Open `http://laminator.local` (or the board's IP address) on any phone or PC on
+the same network. It shows the status and time left, which valves are on, the
+inputs and the cycle count, with START, STOP and *Vent both chambers* buttons.
+
+**Maintenance mode** lets you switch single valves by hand while no cycle is
+running, with vacuum and vent of the same chamber locked against each other.
+
+STOP (button or web) closes every valve and leaves the chambers as they are.
+Vent with *Vent both chambers* when it is safe.
+
+## Flashing the board
+
+1. Install ESPHome on a PC: `pip install esphome` (or use ESPHome Device Builder).
+2. Copy `firmware/secrets.example.yaml` to `firmware/secrets.yaml` and fill it in.
+   `secrets.yaml` is git-ignored. **Never commit it: this repository is public.**
+3. Connect the board by USB-C and run:
+   `esphome run firmware/laminator.yaml`
+4. Later updates go over Wi-Fi with the same command.
+
+## Commissioning
+
+Do these in order. Full details are in the design document.
+
+1. **Bench:** power the board on 24 V with lamps on R1–R6. Run a cycle with short
+   times (10 s each) and check the lamp pattern matches the table above.
+2. **Inputs:** wire each input, watch it change on the web page, then enable its
+   Config switch.
+3. **Machine, valves only:** lid closed, heating off, PLC wires lifted from the
+   J / ZJ2 coils. Use Maintenance mode to check each valve, then run a cycle
+   with no module.
+4. **Production:** a full cycle with a test module at 135 °C.
+
+See [docs/wiring.md](docs/wiring.md) for the I/O list and wiring rules.
+
+## Status
+
+The configuration passes ESPHome validation (`esphome config`). It has not yet
+been compiled or run on hardware: test it on the bench first.
