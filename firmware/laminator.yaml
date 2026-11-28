@@ -1,0 +1,597 @@
+# =====================================================================
+#  Solar laminator cycle controller
+#  Board: Waveshare ESP32-S3-ETH-8DI-8RO (also the -POE- version)
+#
+#  This controller ONLY drives the existing J / ZJ relay coils that
+#  switch the vacuum and vent valves. It never controls heating.
+#  Heating and over-temperature stay on the two Selec TC513s, and the
+#  E-stop stays hardwired (it cuts the 220 V feed to the relay commons).
+#  See ../docs/wiring.md before connecting anything.
+# =====================================================================
+
+substitutions:
+  name: laminator
+  friendly_name: Solar Laminator
+
+esphome:
+  name: ${name}
+  friendly_name: ${friendly_name}
+  min_version: 2025.5.0
+  on_boot:
+    priority: -100
+    then:
+      - lambda: |-
+          id(cycle_step) = 0;
+          id(step_elapsed) = 0;
+          id(last_fault) = "";
+      - script.execute: apply_outputs
+
+esp32:
+  board: esp32-s3-devkitc-1
+  flash_size: 16MB
+  framework:
+    type: esp-idf
+
+logger:
+  level: INFO
+
+# ---------------------------------------------------------------------
+#  Network: Wi-Fi with a fallback hotspot. Credentials live in
+#  secrets.yaml, which is NOT committed (see secrets.example.yaml).
+# ---------------------------------------------------------------------
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  ap:
+    ssid: "Laminator-Setup"
+    password: !secret fallback_ap_password
+
+captive_portal:
+
+ota:
+  - platform: esphome
+    password: !secret ota_password
+
+# Local web page (works with no internet). Open http://laminator.local
+web_server:
+  port: 80
+  version: 3
+  local: true
+  auth:
+    type: digest
+    username: !secret web_username
+    password: !secret web_password
+
+# ---------------------------------------------------------------------
+#  Board hardware
+# ---------------------------------------------------------------------
+i2c:
+  id: i2c_bus
+  sda: GPIO42
+  scl: GPIO41
+  frequency: 100kHz
+
+# The 8 relays are driven through a TCA9554 I/O expander at 0x20
+pca9554:
+  - id: relay_hub
+    address: 0x20
+
+# On-board buzzer
+output:
+  - platform: ledc
+    id: buzzer_out
+    pin:
+      number: GPIO46
+      ignore_strapping_warning: true
+
+rtttl:
+  id: beeper
+  output: buzzer_out
+  gain: 30%
+
+# ---------------------------------------------------------------------
+#  Globals (cycle state)
+# ---------------------------------------------------------------------
+globals:
+  - id: cycle_step          # 0 idle, 1 vacuumize, 2 puff, 3 lamination,
+    type: int               # 4 vent, 5 end signal, 6 manual vent
+    restore_value: false
+    initial_value: '0'
+  - id: step_elapsed        # seconds spent in the current step
+    type: int
+    restore_value: false
+    initial_value: '0'
+  - id: step_duration       # length of the current step, seconds
+    type: int
+    restore_value: false
+    initial_value: '0'
+  - id: lower_vac_seen      # lower vaccometer reached setpoint in step 1
+    type: bool
+    restore_value: false
+    initial_value: 'false'
+  - id: last_fault
+    type: std::string
+    restore_value: false
+  - id: cycles_done
+    type: int
+    restore_value: true
+    initial_value: '0'
+
+# ---------------------------------------------------------------------
+#  Step times (editable on the web page, remembered after power loss)
+# ---------------------------------------------------------------------
+number:
+  - platform: template
+    id: t_vacuum
+    name: "Time 1 vacuumize"
+    unit_of_measurement: s
+    min_value: 30
+    max_value: 1800
+    step: 5
+    initial_value: 360
+    restore_value: true
+    optimistic: true
+    mode: box
+    entity_category: config
+  - platform: template
+    id: t_puff
+    name: "Time 2 puff (upper vent)"
+    unit_of_measurement: s
+    min_value: 0
+    max_value: 300
+    step: 1
+    initial_value: 40
+    restore_value: true
+    optimistic: true
+    mode: box
+    entity_category: config
+  - platform: template
+    id: t_laminate
+    name: "Time 3 lamination"
+    unit_of_measurement: s
+    min_value: 60
+    max_value: 3600
+    step: 5
+    initial_value: 600
+    restore_value: true
+    optimistic: true
+    mode: box
+    entity_category: config
+  - platform: template
+    id: t_vent
+    name: "Time 4 lower vent"
+    unit_of_measurement: s
+    min_value: 5
+    max_value: 300
+    step: 1
+    initial_value: 20
+    restore_value: true
+    optimistic: true
+    mode: box
+    entity_category: config
+  - platform: template
+    id: t_signal
+    name: "Time 5 end signal"
+    unit_of_measurement: s
+    min_value: 1
+    max_value: 30
+    step: 1
+    initial_value: 3
+    restore_value: true
+    optimistic: true
+    mode: box
+    entity_category: config
+
+# ---------------------------------------------------------------------
+#  Digital inputs (DI1-DI8). Each is active when its contact is closed.
+# ---------------------------------------------------------------------
+binary_sensor:
+  - platform: gpio
+    id: in_start
+    name: "DI1 START button"
+    pin: {number: GPIO4, mode: {input: true, pullup: true}, inverted: true}
+    filters: [delayed_on_off: 30ms]
+    on_press:
+      - script.execute: start_cycle
+
+  # STOP button must be a normally-CLOSED contact: closed = OK.
+  # A pressed button or a broken wire both read as STOP (fail-safe).
+  - platform: gpio
+    id: in_stop_ok
+    name: "DI2 STOP circuit OK"
+    pin: {number: GPIO5, mode: {input: true, pullup: true}, inverted: true}
+    filters: [delayed_on_off: 30ms]
+
+  - platform: gpio
+    id: in_lid_closed
+    name: "DI3 lid closed"
+    pin: {number: GPIO6, mode: {input: true, pullup: true}, inverted: true}
+    filters: [delayed_on_off: 50ms]
+
+  # Switch output of the LOWER vaccometer: closed = setpoint (about -90 kPa) reached
+  - platform: gpio
+    id: in_lower_vac
+    name: "DI4 lower vacuum reached"
+    pin: {number: GPIO7, mode: {input: true, pullup: true}, inverted: true}
+    filters: [delayed_on_off: 200ms]
+    on_state:
+      - script.execute: apply_outputs
+
+  # Auxiliary contact of the vacuum pump contactor: closed = pump running
+  - platform: gpio
+    id: in_pump_running
+    name: "DI5 vacuum pump running"
+    pin: {number: GPIO8, mode: {input: true, pullup: true}, inverted: true}
+    filters: [delayed_on_off: 200ms]
+
+  - platform: gpio
+    id: in_spare6
+    name: "DI6 spare"
+    pin: {number: GPIO9, mode: {input: true, pullup: true}, inverted: true}
+  - platform: gpio
+    id: in_spare7
+    name: "DI7 spare"
+    pin: {number: GPIO10, mode: {input: true, pullup: true}, inverted: true}
+  - platform: gpio
+    id: in_spare8
+    name: "DI8 spare"
+    pin: {number: GPIO11, mode: {input: true, pullup: true}, inverted: true}
+
+# ---------------------------------------------------------------------
+#  Relay outputs. They are internal: only the cycle logic (or
+#  maintenance mode) switches them, never a raw web toggle.
+# ---------------------------------------------------------------------
+switch:
+  - platform: gpio
+    id: rly_j1
+    name: "R1 J1 upper vacuum"
+    internal: true
+    restore_mode: ALWAYS_OFF
+    pin: {pca9554: relay_hub, number: 0, mode: {output: true}}
+  - platform: gpio
+    id: rly_j2
+    name: "R2 J2 upper vent"
+    internal: true
+    restore_mode: ALWAYS_OFF
+    pin: {pca9554: relay_hub, number: 1, mode: {output: true}}
+  - platform: gpio
+    id: rly_j3
+    name: "R3 J3 lower vacuum"
+    internal: true
+    restore_mode: ALWAYS_OFF
+    pin: {pca9554: relay_hub, number: 2, mode: {output: true}}
+  - platform: gpio
+    id: rly_j4
+    name: "R4 J4 lower vent"
+    internal: true
+    restore_mode: ALWAYS_OFF
+    pin: {pca9554: relay_hub, number: 3, mode: {output: true}}
+  - platform: gpio
+    id: rly_zj2
+    name: "R5 ZJ2 vacuum latch"
+    internal: true
+    restore_mode: ALWAYS_OFF
+    pin: {pca9554: relay_hub, number: 4, mode: {output: true}}
+  - platform: gpio
+    id: rly_signal
+    name: "R6 buzzer and lamp"
+    internal: true
+    restore_mode: ALWAYS_OFF
+    pin: {pca9554: relay_hub, number: 5, mode: {output: true}}
+  - platform: gpio
+    id: rly_spare7
+    name: "R7 spare"
+    internal: true
+    restore_mode: ALWAYS_OFF
+    pin: {pca9554: relay_hub, number: 6, mode: {output: true}}
+  - platform: gpio
+    id: rly_spare8
+    name: "R8 spare"
+    internal: true
+    restore_mode: ALWAYS_OFF
+    pin: {pca9554: relay_hub, number: 7, mode: {output: true}}
+
+  # --- Configuration: turn each on once that input is actually wired ---
+  - platform: template
+    id: cfg_stop_wired
+    name: "Config: STOP button wired (DI2)"
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+    entity_category: config
+  - platform: template
+    id: cfg_lid_wired
+    name: "Config: lid-closed switch wired (DI3)"
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+    entity_category: config
+  - platform: template
+    id: cfg_vac_wired
+    name: "Config: lower vaccometer wired (DI4)"
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+    entity_category: config
+  - platform: template
+    id: cfg_pump_wired
+    name: "Config: pump feedback wired (DI5)"
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+    entity_category: config
+
+  # --- Maintenance: drive single valves by hand, only while idle ---
+  - platform: template
+    id: maint_mode
+    name: "Maintenance mode"
+    optimistic: true
+    restore_mode: ALWAYS_OFF
+    on_turn_off:
+      - lambda: |-
+          id(m_upper_vac).turn_off(); id(m_upper_vent).turn_off();
+          id(m_lower_vac).turn_off(); id(m_lower_vent).turn_off();
+      - script.execute: apply_outputs
+  - platform: template
+    id: m_upper_vac
+    name: "Manual upper vacuum (J1)"
+    optimistic: true
+    restore_mode: ALWAYS_OFF
+    on_turn_on:
+      - lambda: 'id(m_upper_vent).turn_off();'
+      - script.execute: maint_check
+    on_turn_off:
+      - script.execute: apply_outputs
+  - platform: template
+    id: m_upper_vent
+    name: "Manual upper vent (J2)"
+    optimistic: true
+    restore_mode: ALWAYS_OFF
+    on_turn_on:
+      - lambda: 'id(m_upper_vac).turn_off();'
+      - script.execute: maint_check
+    on_turn_off:
+      - script.execute: apply_outputs
+  - platform: template
+    id: m_lower_vac
+    name: "Manual lower vacuum (J3 + ZJ2)"
+    optimistic: true
+    restore_mode: ALWAYS_OFF
+    on_turn_on:
+      - lambda: 'id(m_lower_vent).turn_off();'
+      - script.execute: maint_check
+    on_turn_off:
+      - script.execute: apply_outputs
+  - platform: template
+    id: m_lower_vent
+    name: "Manual lower vent (J4)"
+    optimistic: true
+    restore_mode: ALWAYS_OFF
+    on_turn_on:
+      - lambda: 'id(m_lower_vac).turn_off();'
+      - script.execute: maint_check
+    on_turn_off:
+      - script.execute: apply_outputs
+
+# ---------------------------------------------------------------------
+#  Web buttons
+# ---------------------------------------------------------------------
+button:
+  - platform: template
+    name: "START cycle"
+    on_press:
+      - script.execute: start_cycle
+  - platform: template
+    name: "STOP"
+    on_press:
+      - lambda: 'id(last_fault) = "Stopped by operator";'
+      - script.execute: abort_cycle
+  - platform: template
+    name: "Vent both chambers"
+    on_press:
+      - script.execute: vent_both
+  - platform: template
+    name: "Reset cycle counter"
+    entity_category: config
+    on_press:
+      - lambda: 'id(cycles_done) = 0;'
+
+# ---------------------------------------------------------------------
+#  Scripts
+# ---------------------------------------------------------------------
+script:
+  # Decide every relay from the current step. The ONLY place relays change.
+  - id: apply_outputs
+    mode: queued
+    then:
+      - lambda: |-
+          const int s = id(cycle_step);
+          bool j1 = false, j2 = false, j3 = false, j4 = false, sig = false;
+
+          switch (s) {
+            case 1: j1 = true; j3 = true; break;               // vacuumize
+            case 2: j2 = true; j3 = true; break;               // puff
+            case 3: j3 = true; break;                          // lamination
+            case 4: j4 = true; break;                          // lower vent
+            case 5: sig = true; break;                         // end signal
+            case 6: j2 = true; j4 = true; break;               // manual vent
+            default: break;
+          }
+
+          if (s == 0 && id(maint_mode).state) {
+            j1 = id(m_upper_vac).state;
+            j2 = id(m_upper_vent).state;
+            j3 = id(m_lower_vac).state;
+            j4 = id(m_lower_vent).state;
+          }
+
+          // ZJ2 must be on whenever lower vacuum is wanted (as the old PLC did)
+          bool zj2 = j3;
+
+          // Lower vaccometer: stop pumping the lower chamber once setpoint is reached
+          if (j3 && id(cfg_vac_wired).state && id(in_lower_vac).state) j3 = false;
+
+          // Never vacuum and vent the same chamber together
+          if (j1 && j2) j2 = false;
+          if (j3 && j4) j4 = false;
+          if (zj2 && j4) j4 = false;
+
+          auto set = [](esphome::switch_::Switch *r, bool on) {
+            if (r->state != on) { if (on) r->turn_on(); else r->turn_off(); }
+          };
+          set(&id(rly_j1), j1);
+          set(&id(rly_j2), j2);
+          set(&id(rly_j3), j3);
+          set(&id(rly_j4), j4);
+          set(&id(rly_zj2), zj2);
+          set(&id(rly_signal), sig);
+
+  - id: start_cycle
+    mode: single
+    then:
+      - lambda: |-
+          if (id(cycle_step) != 0) return;
+          std::string why;
+          if (id(maint_mode).state) why = "Maintenance mode is on";
+          else if (id(cfg_stop_wired).state && !id(in_stop_ok).state) why = "STOP circuit open";
+          else if (id(cfg_lid_wired).state && !id(in_lid_closed).state) why = "Lid not closed";
+          else if (id(cfg_pump_wired).state && !id(in_pump_running).state) why = "Vacuum pump not running";
+          if (!why.empty()) {
+            id(last_fault) = "Not started: " + why;
+            id(beeper).play("err:d=8,o=5,b=200:c,p,c");
+            return;
+          }
+          id(last_fault) = "";
+          id(lower_vac_seen) = false;
+          id(cycle_step) = 1;
+          id(step_elapsed) = 0;
+          id(step_duration) = (int) id(t_vacuum).state;
+          id(beeper).play("go:d=16,o=6,b=200:c");
+      - script.execute: apply_outputs
+
+  # Stop: all valves closed, chambers stay as they are. Vent with the
+  # "Vent both chambers" button when it is safe.
+  - id: abort_cycle
+    mode: queued
+    then:
+      - lambda: |-
+          id(cycle_step) = 0;
+          id(step_elapsed) = 0;
+          id(step_duration) = 0;
+          id(beeper).play("stop:d=8,o=5,b=180:a,p,a,p,a");
+      - script.execute: apply_outputs
+
+  - id: vent_both
+    mode: single
+    then:
+      - lambda: |-
+          if (id(cycle_step) != 0) { id(last_fault) = "Vent refused: cycle running, press STOP first"; return; }
+          id(maint_mode).turn_off();
+          id(cycle_step) = 6;
+          id(step_elapsed) = 0;
+          id(step_duration) = (int) id(t_vent).state;
+      - script.execute: apply_outputs
+
+  - id: maint_check
+    mode: queued
+    then:
+      - lambda: |-
+          if (!id(maint_mode).state || id(cycle_step) != 0) {
+            id(m_upper_vac).turn_off(); id(m_upper_vent).turn_off();
+            id(m_lower_vac).turn_off(); id(m_lower_vent).turn_off();
+            id(last_fault) = "Manual valves need Maintenance mode on and no cycle running";
+          }
+      - script.execute: apply_outputs
+
+# ---------------------------------------------------------------------
+#  1-second sequencer
+# ---------------------------------------------------------------------
+interval:
+  - interval: 1s
+    then:
+      - lambda: |-
+          int s = id(cycle_step);
+          if (s == 0) return;
+
+          // Faults while the chambers are working (steps 1-3)
+          std::string fault;
+          if (s <= 5 && id(cfg_stop_wired).state && !id(in_stop_ok).state) fault = "STOP pressed";
+          else if (s <= 3 && id(cfg_pump_wired).state && !id(in_pump_running).state) fault = "Vacuum pump stopped";
+          else if (s <= 3 && id(cfg_lid_wired).state && !id(in_lid_closed).state) fault = "Lid opened during cycle";
+          if (!fault.empty()) {
+            id(last_fault) = fault;
+            id(abort_cycle).execute();
+            return;
+          }
+
+          if (s == 1 && id(in_lower_vac).state) id(lower_vac_seen) = true;
+
+          id(step_elapsed) += 1;
+          if (id(step_elapsed) < id(step_duration)) return;
+
+          // Step finished: move on
+          if (s == 1 && id(cfg_vac_wired).state && !id(lower_vac_seen)) {
+            id(last_fault) = "Lower vacuum not reached in step 1 - check seals and pump";
+            id(abort_cycle).execute();
+            return;
+          }
+
+          int next;
+          int dur = 0;
+          switch (s) {
+            case 1: next = 2; dur = (int) id(t_puff).state; break;
+            case 2: next = 3; dur = (int) id(t_laminate).state; break;
+            case 3: next = 4; dur = (int) id(t_vent).state; break;
+            case 4: next = 5; dur = (int) id(t_signal).state;
+                    id(beeper).play("done:d=8,o=6,b=160:c,e,g,c7"); break;
+            case 5: next = 0; id(cycles_done) += 1; break;
+            default: next = 0; break;     // 6 = manual vent finished
+          }
+          // A step set to 0 s (e.g. no puff) is skipped on the next tick
+          id(cycle_step) = next;
+          id(step_elapsed) = 0;
+          id(step_duration) = dur;
+          id(apply_outputs).execute();
+
+# ---------------------------------------------------------------------
+#  Status shown on the web page
+# ---------------------------------------------------------------------
+text_sensor:
+  - platform: template
+    name: "Status"
+    update_interval: 1s
+    lambda: |-
+      static const char *names[] = {"Idle", "1/4 Vacuumize", "2/4 Puff",
+                                    "3/4 Lamination", "4/4 Lower vent",
+                                    "Cycle complete", "Venting both chambers"};
+      int s = id(cycle_step);
+      if (s == 0) {
+        if (!id(last_fault).empty()) return {"Idle - " + id(last_fault)};
+        if (id(maint_mode).state) return {std::string("MAINTENANCE MODE")};
+        return {std::string("Idle - ready")};
+      }
+      int left = id(step_duration) - id(step_elapsed);
+      if (left < 0) left = 0;
+      char buf[80];
+      snprintf(buf, sizeof(buf), "%s - %d:%02d left", names[s], left / 60, left % 60);
+      return {std::string(buf)};
+
+  - platform: template
+    name: "Valves on"
+    update_interval: 1s
+    lambda: |-
+      std::string o;
+      if (id(rly_j1).state) o += "J1 upper-vac  ";
+      if (id(rly_j2).state) o += "J2 upper-vent  ";
+      if (id(rly_j3).state) o += "J3 lower-vac  ";
+      if (id(rly_zj2).state) o += "ZJ2  ";
+      if (id(rly_j4).state) o += "J4 lower-vent  ";
+      if (id(rly_signal).state) o += "Signal";
+      if (o.empty()) o = "none";
+      return {o};
+
+sensor:
+  - platform: template
+    name: "Cycles completed"
+    accuracy_decimals: 0
+    update_interval: 10s
+    lambda: 'return id(cycles_done);'
+  - platform: wifi_signal
+    name: "Wi-Fi signal"
+    update_interval: 60s
