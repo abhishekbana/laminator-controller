@@ -57,6 +57,19 @@ web_server:
   port: 80
   version: 3
   local: true
+  sorting_groups:
+    - id: grp_status
+      name: "Status"
+      sorting_weight: 10
+    - id: grp_controls
+      name: "Controls"
+      sorting_weight: 20
+    - id: grp_inputs
+      name: "Inputs"
+      sorting_weight: 30
+    - id: grp_config
+      name: "Configuration"
+      sorting_weight: 40
   auth:
     type: digest
     username: !secret web_username
@@ -124,6 +137,9 @@ number:
   - platform: template
     id: t_vacuum
     name: "Time 1 vacuumize"
+    web_server:
+      sorting_group_id: grp_config
+      sorting_weight: 10
     unit_of_measurement: s
     min_value: 30
     max_value: 1800
@@ -136,6 +152,9 @@ number:
   - platform: template
     id: t_puff
     name: "Time 2 puff (upper vent)"
+    web_server:
+      sorting_group_id: grp_config
+      sorting_weight: 20
     unit_of_measurement: s
     min_value: 0
     max_value: 300
@@ -148,6 +167,9 @@ number:
   - platform: template
     id: t_laminate
     name: "Time 3 lamination"
+    web_server:
+      sorting_group_id: grp_config
+      sorting_weight: 30
     unit_of_measurement: s
     min_value: 60
     max_value: 3600
@@ -160,6 +182,9 @@ number:
   - platform: template
     id: t_vent
     name: "Time 4 lower vent"
+    web_server:
+      sorting_group_id: grp_config
+      sorting_weight: 40
     unit_of_measurement: s
     min_value: 5
     max_value: 300
@@ -172,6 +197,9 @@ number:
   - platform: template
     id: t_signal
     name: "Time 5 end signal"
+    web_server:
+      sorting_group_id: grp_config
+      sorting_weight: 50
     unit_of_measurement: s
     min_value: 1
     max_value: 30
@@ -189,6 +217,9 @@ binary_sensor:
   - platform: gpio
     id: in_start
     name: "DI1 START button"
+    web_server:
+      sorting_group_id: grp_inputs
+      sorting_weight: 10
     pin: {number: GPIO4, mode: {input: true, pullup: true}, inverted: true}
     filters: [delayed_on_off: 30ms]
     on_press:
@@ -199,12 +230,18 @@ binary_sensor:
   - platform: gpio
     id: in_stop_ok
     name: "DI2 STOP circuit OK"
+    web_server:
+      sorting_group_id: grp_inputs
+      sorting_weight: 20
     pin: {number: GPIO5, mode: {input: true, pullup: true}, inverted: true}
     filters: [delayed_on_off: 30ms]
 
   - platform: gpio
     id: in_lid_closed
     name: "DI3 lid closed"
+    web_server:
+      sorting_group_id: grp_inputs
+      sorting_weight: 30
     pin: {number: GPIO6, mode: {input: true, pullup: true}, inverted: true}
     filters: [delayed_on_off: 50ms]
 
@@ -212,6 +249,9 @@ binary_sensor:
   - platform: gpio
     id: in_lower_vac
     name: "DI4 lower vacuum reached"
+    web_server:
+      sorting_group_id: grp_inputs
+      sorting_weight: 40
     pin: {number: GPIO7, mode: {input: true, pullup: true}, inverted: true}
     filters: [delayed_on_off: 200ms]
     on_state:
@@ -221,20 +261,32 @@ binary_sensor:
   - platform: gpio
     id: in_pump_running
     name: "DI5 vacuum pump running"
+    web_server:
+      sorting_group_id: grp_inputs
+      sorting_weight: 50
     pin: {number: GPIO8, mode: {input: true, pullup: true}, inverted: true}
     filters: [delayed_on_off: 200ms]
 
   - platform: gpio
     id: in_spare6
     name: "DI6 spare"
+    web_server:
+      sorting_group_id: grp_inputs
+      sorting_weight: 60
     pin: {number: GPIO9, mode: {input: true, pullup: true}, inverted: true}
   - platform: gpio
     id: in_spare7
     name: "DI7 spare"
+    web_server:
+      sorting_group_id: grp_inputs
+      sorting_weight: 70
     pin: {number: GPIO10, mode: {input: true, pullup: true}, inverted: true}
   - platform: gpio
     id: in_spare8
     name: "DI8 spare"
+    web_server:
+      sorting_group_id: grp_inputs
+      sorting_weight: 80
     pin: {number: GPIO11, mode: {input: true, pullup: true}, inverted: true}
 
 # ---------------------------------------------------------------------
@@ -295,24 +347,36 @@ switch:
   - platform: template
     id: cfg_stop_wired
     name: "Config: STOP button wired (DI2)"
+    web_server:
+      sorting_group_id: grp_config
+      sorting_weight: 60
     optimistic: true
     restore_mode: RESTORE_DEFAULT_OFF
     entity_category: config
   - platform: template
     id: cfg_lid_wired
     name: "Config: lid-closed switch wired (DI3)"
+    web_server:
+      sorting_group_id: grp_config
+      sorting_weight: 70
     optimistic: true
     restore_mode: RESTORE_DEFAULT_OFF
     entity_category: config
   - platform: template
     id: cfg_vac_wired
     name: "Config: lower vaccometer wired (DI4)"
+    web_server:
+      sorting_group_id: grp_config
+      sorting_weight: 80
     optimistic: true
     restore_mode: RESTORE_DEFAULT_OFF
     entity_category: config
   - platform: template
     id: cfg_pump_wired
     name: "Config: pump feedback wired (DI5)"
+    web_server:
+      sorting_group_id: grp_config
+      sorting_weight: 90
     optimistic: true
     restore_mode: RESTORE_DEFAULT_OFF
     entity_category: config
@@ -321,6 +385,9 @@ switch:
   - platform: template
     id: maint_mode
     name: "Maintenance mode"
+    web_server:
+      sorting_group_id: grp_controls
+      sorting_weight: 40
     optimistic: true
     restore_mode: ALWAYS_OFF
     on_turn_off:
@@ -331,6 +398,9 @@ switch:
   - platform: template
     id: m_upper_vac
     name: "Manual upper vacuum (J1)"
+    web_server:
+      sorting_group_id: grp_controls
+      sorting_weight: 50
     optimistic: true
     restore_mode: ALWAYS_OFF
     on_turn_on:
@@ -341,6 +411,9 @@ switch:
   - platform: template
     id: m_upper_vent
     name: "Manual upper vent (J2)"
+    web_server:
+      sorting_group_id: grp_controls
+      sorting_weight: 60
     optimistic: true
     restore_mode: ALWAYS_OFF
     on_turn_on:
@@ -351,6 +424,9 @@ switch:
   - platform: template
     id: m_lower_vac
     name: "Manual lower vacuum (J3 + ZJ2)"
+    web_server:
+      sorting_group_id: grp_controls
+      sorting_weight: 70
     optimistic: true
     restore_mode: ALWAYS_OFF
     on_turn_on:
@@ -361,6 +437,9 @@ switch:
   - platform: template
     id: m_lower_vent
     name: "Manual lower vent (J4)"
+    web_server:
+      sorting_group_id: grp_controls
+      sorting_weight: 80
     optimistic: true
     restore_mode: ALWAYS_OFF
     on_turn_on:
@@ -375,19 +454,31 @@ switch:
 button:
   - platform: template
     name: "START cycle"
+    web_server:
+      sorting_group_id: grp_controls
+      sorting_weight: 10
     on_press:
       - script.execute: start_cycle
   - platform: template
     name: "STOP"
+    web_server:
+      sorting_group_id: grp_controls
+      sorting_weight: 20
     on_press:
       - lambda: 'id(last_fault) = "Stopped by operator";'
       - script.execute: abort_cycle
   - platform: template
     name: "Vent both chambers"
+    web_server:
+      sorting_group_id: grp_controls
+      sorting_weight: 30
     on_press:
       - script.execute: vent_both
   - platform: template
     name: "Reset cycle counter"
+    web_server:
+      sorting_group_id: grp_config
+      sorting_weight: 100
     entity_category: config
     on_press:
       - lambda: 'id(cycles_done) = 0;'
@@ -555,6 +646,9 @@ interval:
 text_sensor:
   - platform: template
     name: "Status"
+    web_server:
+      sorting_group_id: grp_status
+      sorting_weight: 5
     update_interval: 1s
     lambda: |-
       static const char *names[] = {"Idle", "1/4 Vacuumize", "2/4 Puff",
@@ -574,6 +668,9 @@ text_sensor:
 
   - platform: template
     name: "Valves on"
+    web_server:
+      sorting_group_id: grp_status
+      sorting_weight: 20
     update_interval: 1s
     lambda: |-
       std::string o;
@@ -589,9 +686,15 @@ text_sensor:
 sensor:
   - platform: template
     name: "Cycles completed"
+    web_server:
+      sorting_group_id: grp_status
+      sorting_weight: 30
     accuracy_decimals: 0
     update_interval: 10s
     lambda: 'return id(cycles_done);'
   - platform: wifi_signal
     name: "Wi-Fi signal"
+    web_server:
+      sorting_group_id: grp_status
+      sorting_weight: 40
     update_interval: 60s
