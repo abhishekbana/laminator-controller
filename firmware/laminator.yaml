@@ -435,12 +435,12 @@ script:
           auto set = [](esphome::switch_::Switch *r, bool on) {
             if (r->state != on) { if (on) r->turn_on(); else r->turn_off(); }
           };
-          set(&id(rly_j1), j1);
-          set(&id(rly_j2), j2);
-          set(&id(rly_j3), j3);
-          set(&id(rly_j4), j4);
-          set(&id(rly_zj2), zj2);
-          set(&id(rly_signal), sig);
+          set(id(rly_j1), j1);
+          set(id(rly_j2), j2);
+          set(id(rly_j3), j3);
+          set(id(rly_j4), j4);
+          set(id(rly_zj2), zj2);
+          set(id(rly_signal), sig);
 
   - id: start_cycle
     mode: single
