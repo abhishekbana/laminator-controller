@@ -23,17 +23,26 @@ reached during step 1, the cycle stops instead of laminating with trapped air.
 
 All times are editable on the web page and remembered after power loss.
 
-## Web page
+## Operator HMI
 
-Open `http://laminator.local` (or the board's IP address) on any phone or PC on
-the same network. It shows the status and time left, which valves are on, the
-inputs and the cycle count, with START, STOP and *Vent both chambers* buttons.
+Open `http://laminator.local` (or the board's IP address) on a phone or a
+wall-mounted tablet on the same network. The page (`firmware/hmi.js`) is
+compiled into the firmware and needs no internet.
 
-**Maintenance mode** lets you switch single valves by hand while no cycle is
-running, with vacuum and vent of the same chamber locked against each other.
+- **Status bar:** current step, large countdown, messages; the colour shows the state.
+- **Cycle:** the four steps with their times and a progress bar.
+- **START / STOP / VENT:** START is disabled, with the reason shown, until the
+  start conditions are met. VENT asks for confirmation.
+- **Machine:** valves light up when on (blue vacuum, amber vent).
+- **Inputs:** a lamp for each DI; inputs not in use are dimmed.
+- **Settings:** hold the lock button for 2 s to edit times; locks again after
+  2 minutes and cannot be changed while a cycle runs.
+- **Maintenance:** single valves by hand, only while idle, with interlocks.
+
+If the connection drops, a red banner appears and all buttons are disabled.
 
 STOP (button or web) closes every valve and leaves the chambers as they are.
-Vent with *Vent both chambers* when it is safe.
+Vent with VENT when it is safe.
 
 ## Flashing the board
 
