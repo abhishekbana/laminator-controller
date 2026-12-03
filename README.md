@@ -53,6 +53,29 @@ Vent with VENT when it is safe.
    `esphome run firmware/laminator.yaml`
 4. Later updates go over Wi-Fi with the same command.
 
+## Telegram alerts
+
+The board sends a Telegram message when a cycle completes, when a cycle is
+stopped (STOP button, pump stopped, lid opened, lower vacuum not reached), and
+once after every power-up. Valves are always put in their safe state *before*
+a message is sent, so a slow network can never hold a valve open.
+
+Setup (one time):
+
+1. In Telegram, open **@BotFather**, send `/newbot`, pick a name. Copy the token.
+2. Open your new bot and press **Start** (or add it to a group and send any message there).
+3. In a browser open `https://api.telegram.org/bot<TOKEN>/getUpdates` and copy the
+   `"chat":{"id": ...}` number (group IDs start with `-`).
+4. In `firmware/secrets.yaml` set:
+   ```yaml
+   telegram_url: "https://api.telegram.org/bot<TOKEN>/sendMessage"
+   telegram_chat_id: "<CHAT ID>"
+   ```
+5. Flash, then press **Send Telegram test** (ESPHome API / Settings).
+   Alerts can be switched off with **Config: Telegram alerts**.
+
+Never commit `secrets.yaml` - the repository is public.
+
 ## Commissioning
 
 Do these in order. Full details are in the design document.

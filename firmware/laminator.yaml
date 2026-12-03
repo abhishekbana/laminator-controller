@@ -45,6 +45,15 @@ wifi:
   ap:
     ssid: "Laminator-Setup"
     password: !secret fallback_ap_password
+  on_connect:
+    - if:
+        condition:
+          lambda: 'return !id(tg_boot_sent);'
+        then:
+          - delay: 5s
+          - lambda: |-
+              id(tg_boot_sent) = true;
+              id(tg_send).execute(std::string("Controller started (power-up or reset). Laminator is idle."));
 
 captive_portal:
 
@@ -67,6 +76,11 @@ web_server:
     type: digest
     username: !secret web_username
     password: !secret web_password
+
+# Telegram alerts go out over HTTPS (certificate checked)
+http_request:
+  timeout: 5s
+  verify_ssl: true
 
 # ---------------------------------------------------------------------
 #  Board hardware
@@ -122,6 +136,14 @@ globals:
     type: int
     restore_value: true
     initial_value: '0'
+  - id: cycle_start_ms
+    type: uint32_t
+    restore_value: false
+    initial_value: '0'
+  - id: tg_boot_sent
+    type: bool
+    restore_value: false
+    initial_value: 'false'
 
 # ---------------------------------------------------------------------
 #  Step times (editable on the web page, remembered after power loss)
@@ -343,6 +365,13 @@ switch:
     restore_mode: RESTORE_DEFAULT_OFF
     entity_category: config
 
+  - platform: template
+    id: cfg_telegram
+    name: "Config: Telegram alerts"
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+    entity_category: config
+
   # --- Maintenance: drive single channels by hand, only while idle ---
   - platform: template
     id: maint_mode
@@ -448,6 +477,14 @@ button:
     on_press:
       - script.execute: vent_both
   - platform: template
+    name: "Send Telegram test"
+    entity_category: config
+    on_press:
+      - lambda: |-
+          char b[96];
+          snprintf(b, sizeof(b), "Test message. Cycles completed so far: %d", id(cycles_done));
+          id(tg_send).execute(std::string(b));
+  - platform: template
     name: "Reset cycle counter"
     entity_category: config
     on_press:
@@ -530,6 +567,7 @@ script:
           id(cycle_step) = 1;
           id(step_elapsed) = 0;
           id(step_duration) = (int) id(t_vacuum).state;
+          id(cycle_start_ms) = millis();
           id(beeper).play("go:d=16,o=6,b=200:c");
       - script.execute: apply_outputs
 
@@ -539,11 +577,43 @@ script:
     mode: queued
     then:
       - lambda: |-
+          static const char *names[] = {"idle", "vacuumize", "puff", "lamination",
+                                        "lower vent", "end signal", "venting"};
+          int s = id(cycle_step);
           id(cycle_step) = 0;
           id(step_elapsed) = 0;
           id(step_duration) = 0;
+          id(apply_outputs).execute();          // valves closed BEFORE any message
           id(beeper).play("stop:d=8,o=5,b=180:a,p,a,p,a");
-      - script.execute: apply_outputs
+          if (s >= 1 && s <= 6) {
+            std::string m = std::string("STOPPED during ") + names[s] + ": " + id(last_fault) +
+                            ". All valves closed; vent when safe.";
+            id(tg_send).execute(m);
+          }
+
+  # Telegram sender. Only called when every valve is already in its safe
+  # state, because an HTTPS request can hold up the controller for a few seconds.
+  - id: tg_send
+    mode: queued
+    max_runs: 4
+    parameters:
+      text: string
+    then:
+      - if:
+          condition:
+            and:
+              - switch.is_on: cfg_telegram
+              - wifi.connected:
+          then:
+            - http_request.post:
+                url: !secret telegram_url
+                json:
+                  chat_id: !secret telegram_chat_id
+                  text: !lambda 'return std::string("Saurally Laminator: ") + text;'
+                on_error:
+                  - logger.log:
+                      level: WARN
+                      format: "Telegram message could not be sent"
 
   - id: vent_both
     mode: single
@@ -615,6 +685,13 @@ interval:
           id(step_elapsed) = 0;
           id(step_duration) = dur;
           id(apply_outputs).execute();
+          if (s == 5) {
+            uint32_t secs = (millis() - id(cycle_start_ms)) / 1000;
+            char b[96];
+            snprintf(b, sizeof(b), "Cycle #%d complete in %u:%02u. Ready to unload.",
+                     id(cycles_done), (unsigned) (secs / 60), (unsigned) (secs % 60));
+            id(tg_send).execute(std::string(b));
+          }
 
 # ---------------------------------------------------------------------
 #  Status shown on the web page
