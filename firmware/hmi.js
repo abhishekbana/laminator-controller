@@ -20,6 +20,7 @@ const E = {
   m7: "switch/Manual CH7 (SPARE)", m8: "switch/Manual CH8 (SPARE)",
   start: "button/START cycle", stop: "button/STOP", vent: "button/Vent both chambers",
   reset: "button/Reset cycle counter",
+  tg: "switch/Config: Telegram alerts", tgTest: "button/Send Telegram test",
 };
 const INPUTS = [
   ["binary_sensor/DI1 START button", "START button", null],
@@ -148,6 +149,9 @@ document.body.innerHTML = `
     <button id="lock">Hold 2 s to unlock settings</button>
     <div id="times"></div>
     <h2 style="margin-top:14px">Inputs in use</h2><div id="cfgs"></div>
+    <h2 style="margin-top:14px">Telegram alerts</h2>
+    <div class="f"><label>Send alerts</label><button class="tog" id="bTg">OFF</button></div>
+    <div class="f"><label>Test message</label><button class="sbtn" id="bTgTest">Send</button></div>
     <div class="f"><label>Cycle counter</label><button class="sbtn" id="bReset">Reset</button></div>
     <p class="hint">Settings lock again after 2 minutes. They cannot be changed while a cycle runs.</p>
    </div>
@@ -293,6 +297,8 @@ function render() {
     b.disabled = !settingsOpen || !online;
   });
   $("bReset").disabled = !settingsOpen || !online;
+  { const x = on(E.tg); const b = $("bTg"); b.textContent = x ? "ON" : "OFF"; b.className = "tog" + (x ? " on" : "");
+    b.disabled = !settingsOpen || !online; $("bTgTest").disabled = !settingsOpen || !online || !x; }
 
   // maintenance
   $("mMode").textContent = maint ? "ON" : "OFF"; $("mMode").className = "tog" + (maint ? " on" : "");
@@ -336,6 +342,11 @@ $("cfgs").addEventListener("click", (e) => {
   const msg = turnOn ? "Only switch this on after the input is wired and you have seen its lamp change." : "The controller will ignore this input. Continue?";
   if (confirm(msg)) post(cfg, turnOn ? "turn_on" : "turn_off");
 });
+$("bTg").addEventListener("click", () => {
+  const turnOn = !on(E.tg);
+  if (confirm(turnOn ? "Send Telegram alerts?" : "Stop sending Telegram alerts?")) post(E.tg, turnOn ? "turn_on" : "turn_off");
+});
+$("bTgTest").addEventListener("click", () => { post(E.tgTest, "press"); alert("Test sent. Check Telegram in a few seconds."); });
 $("bReset").addEventListener("click", () => { if (confirm("Reset the cycle counter to 0?")) post(E.reset, "press"); });
 
 $("mMode").addEventListener("click", () => {
