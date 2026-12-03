@@ -14,8 +14,10 @@ const E = {
   j3: "binary_sensor/Valve J3", j4: "binary_sensor/Valve J4",
   zj2: "binary_sensor/Valve ZJ2", sig: "binary_sensor/Signal",
   maint: "switch/Maintenance mode",
-  m1: "switch/Manual upper vacuum (J1)", m2: "switch/Manual upper vent (J2)",
-  m3: "switch/Manual lower vacuum (J3 + ZJ2)", m4: "switch/Manual lower vent (J4)",
+  m1: "switch/Manual CH1 Up vac (J1)", m2: "switch/Manual CH2 Up vent (J2)",
+  m3: "switch/Manual CH3 Low vac (J3)", m4: "switch/Manual CH4 Low vent (J4)",
+  m5: "switch/Manual CH5 Vac latch (ZJ2)", m6: "switch/Manual CH6 (SPARE)",
+  m7: "switch/Manual CH7 (SPARE)", m8: "switch/Manual CH8 (SPARE)",
   start: "button/START cycle", stop: "button/STOP", vent: "button/Vent both chambers",
   reset: "button/Reset cycle counter",
 };
@@ -152,7 +154,7 @@ document.body.innerHTML = `
    <div id="paneM" hidden>
     <div class="f"><label><b>Maintenance mode</b></label><button class="tog" id="mMode">OFF</button></div>
     <div id="mvalves"></div>
-    <p class="hint">Single valves for testing. Only when no cycle is running. Vacuum and vent of the same chamber cannot be on together. Turning maintenance off closes all valves.</p>
+    <p class="hint">Each board relay channel by hand, for testing. Only when no cycle is running. CH3 also switches on CH5 (lower vacuum needs ZJ2). Vacuum and vent of the same chamber cannot be on together. Turning maintenance off switches every channel off.</p>
    </div>
   </div>
  </div>
@@ -170,7 +172,8 @@ $("cfgs").innerHTML = INPUTS.filter((x) => x[2]).map(([, label, cfg], i) =>
 $("times").innerHTML = TIMES.map(([id, label, mn, mx], i) =>
   `<div class="f"><label>${label}</label><input type="number" inputmode="numeric" id="T${i}" min="${mn}" max="${mx}"> s
    <button class="sbtn" data-i="${i}">Save</button></div>`).join("");
-$("mvalves").innerHTML = [["m1", "Upper vacuum (J1)"], ["m2", "Upper vent (J2)"], ["m3", "Lower vacuum (J3 + ZJ2)"], ["m4", "Lower vent (J4)"]]
+$("mvalves").innerHTML = [["m1", "CH1 Up vac (J1)"], ["m2", "CH2 Up vent (J2)"], ["m3", "CH3 Low vac (J3)"], ["m4", "CH4 Low vent (J4)"],
+  ["m5", "CH5 Vac latch (ZJ2)"], ["m6", "CH6 (SPARE)"], ["m7", "CH7 (SPARE)"], ["m8", "CH8 (SPARE)"]]
   .map(([k, label]) => `<div class="f"><label>${label}</label><button class="tog" data-m="${k}">OFF</button></div>`).join("");
 
 // ---- talking to the controller -------------------------------------------
